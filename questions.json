@@ -1,0 +1,1758 @@
+{
+  "meta": {
+    "title": "Диагностический тест-банк: автономные дроны (Clover / ROS / Gazebo / PX4 / CV)",
+    "version": "1.0",
+    "language": "ru",
+    "purpose": "Оценка знаний команды перед соревнованием и выявление пробелов по темам.",
+    "difficulty_levels": [
+      "easy",
+      "medium",
+      "hard"
+    ],
+    "question_types": [
+      "single",
+      "code",
+      "numeric"
+    ],
+    "topics": [
+      {
+        "id": "ros",
+        "name": "Основы ROS",
+        "desc": "Ноды, топики, сервисы, сообщения, rospy, roslaunch, CLI-инструменты."
+      },
+      {
+        "id": "gazebo",
+        "name": "Gazebo и симуляция",
+        "desc": "URDF/SDF/xacro, world-файлы, физика, плагины, PX4 SITL, запуск симулятора Clover."
+      },
+      {
+        "id": "clover_api",
+        "name": "Clover API / автономный полёт",
+        "desc": "simple_offboard: navigate, set_position, set_velocity, land, get_telemetry, OFFBOARD."
+      },
+      {
+        "id": "frames",
+        "name": "Системы координат и TF2",
+        "desc": "map, body, base_link, navigate_target, aruco_map, terrain; трансформации."
+      },
+      {
+        "id": "cv",
+        "name": "Компьютерное зрение",
+        "desc": "OpenCV, ArUco, cv_bridge, калибровка камеры, HSV, детекция."
+      },
+      {
+        "id": "hardware",
+        "name": "Матчасть дрона",
+        "desc": "Моторы, ESC, LiPo (S/C), винты, полётный контроллер, датчики."
+      },
+      {
+        "id": "setup",
+        "name": "Настройка, калибровка, режимы",
+        "desc": "QGroundControl, PX4-параметры, режимы полёта, PID, failsafe."
+      },
+      {
+        "id": "math",
+        "name": "Математика и теория управления",
+        "desc": "Векторы, кватернионы, углы Эйлера, тригонометрия траекторий, PID, физика полёта."
+      }
+    ],
+    "total_questions": 54
+  },
+  "questions": [
+    {
+      "id": "ros-001",
+      "topic": "ros",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Что такое топик (topic) в ROS?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Топик — это шина для потоковых данных: одна или несколько нод публикуют (publish) сообщения, другие подписываются (subscribe). Связь асинхронная и однонаправленная.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Именованный канал для асинхронного обмена сообщениями по модели «издатель–подписчик»"
+        },
+        {
+          "id": "b",
+          "text": "Синхронный вызов «запрос–ответ» между двумя нодами"
+        },
+        {
+          "id": "c",
+          "text": "Файл с описанием робота"
+        },
+        {
+          "id": "d",
+          "text": "Процесс-планировщик, запускающий ноды по расписанию"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/Topics"
+      ]
+    },
+    {
+      "id": "ros-002",
+      "topic": "ros",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Чем сервис (service) принципиально отличается от топика?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Сервис реализует блокирующий паттерн request/response (клиент ждёт ответ). Топик — непрерывный поток pub/sub без ответа. navigate и get_telemetry в Clover — это сервисы.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Сервис — синхронный вызов «запрос–ответ», а топик — асинхронный поток"
+        },
+        {
+          "id": "b",
+          "text": "Сервис быстрее топика"
+        },
+        {
+          "id": "c",
+          "text": "Сервис работает только внутри одной ноды"
+        },
+        {
+          "id": "d",
+          "text": "Между ними нет разницы"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/Services"
+      ]
+    },
+    {
+      "id": "ros-003",
+      "topic": "ros",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что делает объект, созданный вызовом rospy.Rate(10), при использовании r.sleep() в цикле?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "rospy.Rate(10) + r.sleep() выдерживает целевую частоту цикла 10 Гц, автоматически компенсируя время, затраченное на полезную работу внутри итерации.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Поддерживает частоту цикла ~10 Гц, «досыпая» остаток каждой итерации"
+        },
+        {
+          "id": "b",
+          "text": "Ждёт ровно 10 секунд на каждой итерации"
+        },
+        {
+          "id": "c",
+          "text": "Ограничивает число сообщений в топике до 10"
+        },
+        {
+          "id": "d",
+          "text": "Запускает 10 параллельных потоков"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "ros-004",
+      "topic": "ros",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "За что отвечает ROS Master (roscore)?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Master — служба имён: ноды регистрируются у него и через него находят друг друга, после чего обмениваются данными напрямую. Без запущенного roscore ноды не соединятся.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Регистрация имён нод, топиков и сервисов и организация их обнаружения друг другом"
+        },
+        {
+          "id": "b",
+          "text": "Физический расчёт динамики робота"
+        },
+        {
+          "id": "c",
+          "text": "Отрисовку 3D-сцены симулятора"
+        },
+        {
+          "id": "d",
+          "text": "Хранение видео с камеры дрона"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/Master"
+      ]
+    },
+    {
+      "id": "ros-005",
+      "topic": "ros",
+      "difficulty": "medium",
+      "type": "code",
+      "question": "Какая CLI-команда выведет список всех активных топиков?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "rostopic list — список топиков; rostopic echo <topic> — содержимое; rostopic hz <topic> — частота. Для сервисов аналогично rosservice list.",
+      "options": [
+        {
+          "id": "a",
+          "text": "rostopic list"
+        },
+        {
+          "id": "b",
+          "text": "rosnode echo"
+        },
+        {
+          "id": "c",
+          "text": "roslaunch topics"
+        },
+        {
+          "id": "d",
+          "text": "rosservice list"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/rostopic"
+      ]
+    },
+    {
+      "id": "ros-006",
+      "topic": "ros",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Чем roslaunch отличается от rosrun?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "rosrun запускает одну ноду. roslaunch читает .launch (XML): поднимает много нод, подставляет аргументы и параметры, может сам стартовать roscore. Симулятор Clover запускается именно через roslaunch.",
+      "options": [
+        {
+          "id": "a",
+          "text": "roslaunch запускает несколько нод и задаёт параметры из XML-файла (и при необходимости стартует roscore)"
+        },
+        {
+          "id": "b",
+          "text": "roslaunch запускает ровно одну ноду без параметров"
+        },
+        {
+          "id": "c",
+          "text": "rosrun работает только в симуляторе"
+        },
+        {
+          "id": "d",
+          "text": "Это два имени одной и той же команды"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/roslaunch"
+      ]
+    },
+    {
+      "id": "ros-007",
+      "topic": "ros",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "В файле с каким расширением описывается пользовательский тип сообщения ROS?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Типы сообщений описываются в .msg (поля и их типы). Сервисы — в .srv (запрос + ответ). .launch — запуск, .yaml — параметры.",
+      "options": [
+        {
+          "id": "a",
+          "text": ".msg"
+        },
+        {
+          "id": "b",
+          "text": ".launch"
+        },
+        {
+          "id": "c",
+          "text": ".world"
+        },
+        {
+          "id": "d",
+          "text": ".yaml"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/msg"
+      ]
+    },
+    {
+      "id": "gazebo-001",
+      "topic": "gazebo",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Что моделирует Gazebo?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Gazebo — физический симулятор: считает динамику твёрдых тел, столкновения и формирует правдоподобные данные сенсоров (камера, IMU, дальномер), что позволяет отлаживать код без риска для железа.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Физику (динамику/кинематику, столкновения) и показания виртуальных датчиков"
+        },
+        {
+          "id": "b",
+          "text": "Только внешний вид робота без физики"
+        },
+        {
+          "id": "c",
+          "text": "Только сетевую связь между нодами"
+        },
+        {
+          "id": "d",
+          "text": "Только траектории GPS"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simulation.html"
+      ]
+    },
+    {
+      "id": "gazebo-002",
+      "topic": "gazebo",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какие значения параметров мира требуют плагины Gazebo для дрона Clover, чтобы симулятор заработал?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Документация Clover прямо требует real_time_update_rate = 250 и max_step_size = 0.004; с другими значениями плагины дрона не работают. Шаблон — файл clover.world.",
+      "options": [
+        {
+          "id": "a",
+          "text": "real_time_update_rate = 250 и max_step_size = 0.004"
+        },
+        {
+          "id": "b",
+          "text": "real_time_update_rate = 1000 и max_step_size = 0.001"
+        },
+        {
+          "id": "c",
+          "text": "real_time_update_rate = 60 и max_step_size = 0.016"
+        },
+        {
+          "id": "d",
+          "text": "Любые, параметры не важны"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simulation_usage.html"
+      ]
+    },
+    {
+      "id": "gazebo-003",
+      "topic": "gazebo",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какой формат описания является «родным» для Gazebo, в отличие от пришедшего из ROS URDF?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "SDF (Simulation Description Format) — родной формат Gazebo для миров и моделей. URDF — формат ROS для описания робота; часто пишется через xacro и конвертируется.",
+      "options": [
+        {
+          "id": "a",
+          "text": "SDF"
+        },
+        {
+          "id": "b",
+          "text": "YAML"
+        },
+        {
+          "id": "c",
+          "text": "JSON"
+        },
+        {
+          "id": "d",
+          "text": "PNG"
+        }
+      ],
+      "resources": [
+        "https://gazebosim.org/docs"
+      ]
+    },
+    {
+      "id": "gazebo-004",
+      "topic": "gazebo",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что означает Real Time Factor (RTF) < 1 в нижней панели Gazebo?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "RTF = отношение скорости симуляции к реальному времени. RTF < 1 — «медленнее реала» (не хватает мощности). В PX4 SITL под это подстраивают PX4_SIM_SPEED_FACTOR.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Симуляция идёт медленнее реального времени"
+        },
+        {
+          "id": "b",
+          "text": "Симуляция идёт быстрее реального времени"
+        },
+        {
+          "id": "c",
+          "text": "Симуляция остановлена"
+        },
+        {
+          "id": "d",
+          "text": "Ошибка физического движка"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simulation_usage.html"
+      ]
+    },
+    {
+      "id": "gazebo-005",
+      "topic": "gazebo",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Что запускает команда `roslaunch clover_simulation simulator.launch`?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Эта команда поднимает Gazebo server+client, PX4 в режиме SITL и ноды Clover. В том же терминале видны отладочные сообщения и доступен интерпретатор команд PX4.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Gazebo (сервер и клиент), бинарники PX4 SITL и ноды Clover"
+        },
+        {
+          "id": "b",
+          "text": "Только графическое окно Gazebo без физики"
+        },
+        {
+          "id": "c",
+          "text": "Только полётный контроллер реального дрона"
+        },
+        {
+          "id": "d",
+          "text": "Веб-редактор блочного программирования"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simulation_usage.html"
+      ]
+    },
+    {
+      "id": "gazebo-006",
+      "topic": "gazebo",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Зачем используют xacro вместо «чистого» URDF?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "xacro — это URDF с макросами и параметрами: можно вынести повторяющиеся узлы (лучи, моторы) в макрос и менять размеры одной переменной. Clover описывает дрон именно через легко изменяемые xacro-файлы.",
+      "options": [
+        {
+          "id": "a",
+          "text": "xacro добавляет макросы, переменные и повторное использование — описание короче и параметризуемо"
+        },
+        {
+          "id": "b",
+          "text": "xacro — единственный формат, понятный Gazebo"
+        },
+        {
+          "id": "c",
+          "text": "xacro нужен только для покраски модели"
+        },
+        {
+          "id": "d",
+          "text": "xacro ускоряет физику в 10 раз"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/xacro"
+      ]
+    },
+    {
+      "id": "gazebo-007",
+      "topic": "gazebo",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Как расшифровывается SITL в контексте симуляции PX4?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "SITL (Software In The Loop) — прошивка PX4 исполняется как программа на ПК и связывается с Gazebo. Тот же код потом идёт на реальный полётный контроллер без изменений.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Software In The Loop — тот же код автопилота исполняется на ПК без железа"
+        },
+        {
+          "id": "b",
+          "text": "System Integration Test Lab"
+        },
+        {
+          "id": "c",
+          "text": "Simulated Inertial Tracking Layer"
+        },
+        {
+          "id": "d",
+          "text": "Serial Input Telemetry Link"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/simulation/"
+      ]
+    },
+    {
+      "id": "clover_api-001",
+      "topic": "clover_api",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Какой сервis simple_offboard используется для полёта в заданную точку по прямой?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "navigate — полёт по прямой в точку (и взлёт). Основные сервисы: get_telemetry, navigate, navigate_global, set_position, set_velocity, set_attitude, set_rates, land.",
+      "options": [
+        {
+          "id": "a",
+          "text": "navigate"
+        },
+        {
+          "id": "b",
+          "text": "get_telemetry"
+        },
+        {
+          "id": "c",
+          "text": "release"
+        },
+        {
+          "id": "d",
+          "text": "set_rates"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simple_offboard.html"
+      ]
+    },
+    {
+      "id": "clover_api-002",
+      "topic": "clover_api",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что делает параметр auto_arm=True при вызове navigate?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "auto_arm=True армит коптер и включает режим OFFBOARD. Его ставят True только у ПЕРВОГО вызова navigate (взлёт); дальше он уже не нужен.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Армит дрон и переводит его в OFFBOARD — коптер взлетает"
+        },
+        {
+          "id": "b",
+          "text": "Только включает светодиодную ленту"
+        },
+        {
+          "id": "c",
+          "text": "Отключает моторы после посадки"
+        },
+        {
+          "id": "d",
+          "text": "Сбрасывает одометрию в ноль"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simple_offboard.html"
+      ]
+    },
+    {
+      "id": "clover_api-003",
+      "topic": "clover_api",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "navigate отправил задание на полёт в точку. Что важно помнить о его поведении?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "navigate/set_position задают цель и возвращаются мгновенно. Ожидание прилёта нужно реализовать самому — цикл, проверяющий расстояние до цели во фрейме navigate_target (см. navigate_wait).",
+      "options": [
+        {
+          "id": "a",
+          "text": "Сервис только отправляет задание и сразу возвращается — окончания полёта он НЕ ждёт"
+        },
+        {
+          "id": "b",
+          "text": "Сервис блокирует программу до прилёта в точку"
+        },
+        {
+          "id": "c",
+          "text": "Сервис сам сажает дрон по прилёте"
+        },
+        {
+          "id": "d",
+          "text": "Сервис вернёт ошибку, если дрон ещё летит"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "clover_api-004",
+      "topic": "clover_api",
+      "difficulty": "medium",
+      "type": "code",
+      "question": "Заполните пропуск: взлёт вертикально на 1.5 м от текущего положения дрона.",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Для взлёта берут фрейм, связанный с самим дроном (body), z=1.5 и auto_arm=True. frame_id='map' задал бы абсолютную высоту 1.5 относительно точки инициализации, а не «на 1.5 м вверх».",
+      "code": "navigate(x=0, y=0, z=1.5, ____)",
+      "options": [
+        {
+          "id": "a",
+          "text": "frame_id='body', auto_arm=True"
+        },
+        {
+          "id": "b",
+          "text": "frame_id='aruco_map', auto_arm=False"
+        },
+        {
+          "id": "c",
+          "text": "frame_id='map', auto_arm=False"
+        },
+        {
+          "id": "d",
+          "text": "frame_id='navigate_target', auto_arm=True"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "clover_api-005",
+      "topic": "clover_api",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Зачем в функции ожидания прилёта вызывают get_telemetry(frame_id='navigate_target')?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Во фрейме navigate_target начало координат — целевая точка. Значит x,y,z телеметрии в нём — это смещение дрона относительно цели; sqrt(x²+y²+z²) < tolerance означает «долетели».",
+      "options": [
+        {
+          "id": "a",
+          "text": "Координаты в этом фрейме дают вектор от дрона до целевой точки — его длина и есть остаток пути"
+        },
+        {
+          "id": "b",
+          "text": "Чтобы получить заряд батареи"
+        },
+        {
+          "id": "c",
+          "text": "Чтобы сменить режим на STABILIZED"
+        },
+        {
+          "id": "d",
+          "text": "Чтобы откалибровать компас"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html",
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "clover_api-006",
+      "topic": "clover_api",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что делает сервис land()?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "land() включает режим посадки. Для автоотключения винтов после касания земли PX4-параметр COM_DISARM_LAND должен быть > 0.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Переводит коптер в режим посадки (AUTO.LAND или аналог)"
+        },
+        {
+          "id": "b",
+          "text": "Мгновенно выключает моторы в воздухе"
+        },
+        {
+          "id": "c",
+          "text": "Взлетает на 1 метр"
+        },
+        {
+          "id": "d",
+          "text": "Публикует нулевую скорость и зависает"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simple_offboard.html"
+      ]
+    },
+    {
+      "id": "clover_api-007",
+      "topic": "clover_api",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что означает передача yaw=float('nan') в navigate?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "yaw=NaN означает «не управлять курсом»: дрон сохраняет текущий yaw (угловая скорость по умолчанию 0). Это удобно, когда важна только позиция, а не ориентация.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Не менять текущий угол рыскания (yaw_rate по умолчанию 0)"
+        },
+        {
+          "id": "b",
+          "text": "Вращаться с максимальной скоростью"
+        },
+        {
+          "id": "c",
+          "text": "Повернуться строго на север"
+        },
+        {
+          "id": "d",
+          "text": "Ошибка — nan недопустим"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simple_offboard.html"
+      ]
+    },
+    {
+      "id": "frames-001",
+      "topic": "frames",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Относительно чего задан фрейм map в Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "map — локальная неподвижная система, начало которой — точка, где инициализировался полётный контроллер. В ней удобно задавать абсолютные координаты внутри помещения.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Относительно точки инициализации полётного контроллера"
+        },
+        {
+          "id": "b",
+          "text": "Относительно корпуса дрона"
+        },
+        {
+          "id": "c",
+          "text": "Относительно ближайшего ArUco-маркера"
+        },
+        {
+          "id": "d",
+          "text": "Относительно центра Земли (WGS84)"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "frames-002",
+      "topic": "frames",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Чем body отличается от base_link?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "base_link жёстко привязан к корпусу и наклоняется вместе с ним. body — «выпрямленная» версия: та же позиция и курс, но без крена/тангажа, поэтому «вперёд» в body всегда горизонтально.",
+      "options": [
+        {
+          "id": "a",
+          "text": "body не учитывает наклоны по крену и тангажу, а base_link жёстко связан с корпусом (учитывает наклоны)"
+        },
+        {
+          "id": "b",
+          "text": "Это два имени одного фрейма"
+        },
+        {
+          "id": "c",
+          "text": "body — глобальный GPS-фрейм"
+        },
+        {
+          "id": "d",
+          "text": "base_link не учитывает рыскание"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "frames-003",
+      "topic": "frames",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что задаёт фрейм aruco_map?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "aruco_map — фрейм карты маркеров: зная расположение маркеров на полу/потолке, дрон вычисляет своё положение в этой карте. aruco_N — фрейм отдельного маркера с ID = N.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Систему координат, привязанную к заранее известной карте ArUco-маркеров"
+        },
+        {
+          "id": "b",
+          "text": "Позицию одного случайного маркера"
+        },
+        {
+          "id": "c",
+          "text": "Глобальные координаты GPS"
+        },
+        {
+          "id": "d",
+          "text": "Положение камеры относительно моторов"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "frames-004",
+      "topic": "frames",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что представляет фрейм navigate_target?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "navigate_target — координаты текущей целевой точки. Расстояние до неё удобно мерить, запросив телеметрию именно в этом фрейме.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Точку, в которую дрон летит в данный момент (последняя цель navigate)"
+        },
+        {
+          "id": "b",
+          "text": "Стартовую точку полёта"
+        },
+        {
+          "id": "c",
+          "text": "Позицию оператора с пультом"
+        },
+        {
+          "id": "d",
+          "text": "Центр карты ArUco"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "frames-005",
+      "topic": "frames",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Почему для серии перемещений «вперёд на 1 м» рекомендуют frame_id='navigate_target', а не 'body'?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "В body каждая новая цель считается от фактического (неточного) положения дрона — ошибки складываются. navigate_target отсчитывает от ПРЕДЫДУЩЕЙ заданной цели, поэтому погрешность не накапливается.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Чтобы ошибка недолёта в предыдущую точку не накапливалась при расчёте следующей"
+        },
+        {
+          "id": "b",
+          "text": "Потому что body вообще нельзя использовать в navigate"
+        },
+        {
+          "id": "c",
+          "text": "navigate_target летает быстрее"
+        },
+        {
+          "id": "d",
+          "text": "body работает только с GPS"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/simple_offboard.html"
+      ]
+    },
+    {
+      "id": "frames-006",
+      "topic": "frames",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какой ROS-пакет отвечает за работу с системами координат и трансформациями в Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "tf2 — набор библиотек для трансформаций между фреймами; ноды публикуют TransformStamped в топик /tf. simple_offboard использует их для пересчёта координат по frame_id.",
+      "options": [
+        {
+          "id": "a",
+          "text": "tf2"
+        },
+        {
+          "id": "b",
+          "text": "rviz"
+        },
+        {
+          "id": "c",
+          "text": "mavros"
+        },
+        {
+          "id": "d",
+          "text": "cv_bridge"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html",
+        "http://wiki.ros.org/tf2"
+      ]
+    },
+    {
+      "id": "cv-001",
+      "topic": "cv",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Какая библиотека является основной для компьютерного зрения на Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "OpenCV (cv2) — основная библиотека CV: работа с изображениями, детекция ArUco, цветовая сегментация, поиск контуров. Данные с камеры приходят как ROS-топик изображения.",
+      "options": [
+        {
+          "id": "a",
+          "text": "OpenCV"
+        },
+        {
+          "id": "b",
+          "text": "NumPy-only"
+        },
+        {
+          "id": "c",
+          "text": "TensorFlow-обязательно"
+        },
+        {
+          "id": "d",
+          "text": "Matplotlib"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/camera.html"
+      ]
+    },
+    {
+      "id": "cv-002",
+      "topic": "cv",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Для чего нужен cv_bridge?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "cv_bridge переводит ROS Image ⇄ numpy-массив OpenCV, чтобы обрабатывать кадры функциями cv2 и при желании публиковать результат обратно в топик.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Конвертирует между ROS-сообщением sensor_msgs/Image и массивом OpenCV (и обратно)"
+        },
+        {
+          "id": "b",
+          "text": "Строит карту ArUco-маркеров"
+        },
+        {
+          "id": "c",
+          "text": "Калибрует моторы"
+        },
+        {
+          "id": "d",
+          "text": "Передаёт видео по Wi-Fi"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/cv_bridge"
+      ]
+    },
+    {
+      "id": "cv-003",
+      "topic": "cv",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что напрямую даёт детекция ArUco-маркера камерой?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "detectMarkers находит углы и ID маркеров; при известной калибровке камеры estimatePoseSingleMarkers даёт позу маркера относительно камеры. Из набора таких поз строится позиционирование по aruco_map.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Положение и ориентацию маркера относительно камеры (плюс его ID)"
+        },
+        {
+          "id": "b",
+          "text": "Заряд батареи дрона"
+        },
+        {
+          "id": "c",
+          "text": "Абсолютные GPS-координаты"
+        },
+        {
+          "id": "d",
+          "text": "Температуру процессора"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/aruco_marker.html"
+      ]
+    },
+    {
+      "id": "cv-004",
+      "topic": "cv",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Почему для выделения объекта по цвету обычно берут пространство HSV, а не RGB?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "В HSV цвет описывается тоном отдельно от насыщенности и яркости, поэтому один диапазон Hue надёжнее ловит объект при разном свете. В RGB изменение освещённости «размазано» по всем трём каналам.",
+      "options": [
+        {
+          "id": "a",
+          "text": "В HSV тон (Hue) отделён от яркости, поэтому порог устойчивее к смене освещения"
+        },
+        {
+          "id": "b",
+          "text": "HSV занимает меньше памяти"
+        },
+        {
+          "id": "c",
+          "text": "RGB не поддерживается в OpenCV"
+        },
+        {
+          "id": "d",
+          "text": "В HSV больше цветов"
+        }
+      ],
+      "resources": [
+        "https://docs.opencv.org/4.x/df/d9d/tutorial_py_colorspaces.html"
+      ]
+    },
+    {
+      "id": "cv-005",
+      "topic": "cv",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Что является результатом калибровки камеры?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Калибровка даёт camera matrix (fx, fy, cx, cy) и коэффициенты дисторсии. Без них оценка позы маркеров и расстояний будет искажена, особенно у широкоугольных объективов.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Матрица камеры (фокус, оптический центр) и коэффициенты дисторсии"
+        },
+        {
+          "id": "b",
+          "text": "Список ArUco ID в кадре"
+        },
+        {
+          "id": "c",
+          "text": "Оптимальные PID-коэффициенты"
+        },
+        {
+          "id": "d",
+          "text": "Ёмкость аккумулятора"
+        }
+      ],
+      "resources": [
+        "https://docs.opencv.org/4.x/dc/dbb/tutorial_py_calibration.html"
+      ]
+    },
+    {
+      "id": "cv-006",
+      "topic": "cv",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Что описывает фрейм aruco_N?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "aruco_N — фрейм конкретного маркера с ID = N. Можно, например, скомандовать navigate(frame_id='aruco_5') — лететь относительно маркера №5.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Систему координат отдельного маркера с идентификатором N"
+        },
+        {
+          "id": "b",
+          "text": "N-й кадр видеопотока"
+        },
+        {
+          "id": "c",
+          "text": "Ноду с номером N"
+        },
+        {
+          "id": "d",
+          "text": "Батарею на N процентов"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/frames.html"
+      ]
+    },
+    {
+      "id": "hardware-001",
+      "topic": "hardware",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Какой тип аккумулятора обычно применяют в коптерах?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Li-Po даёт высокую удельную ёмкость и большой ток разряда при малом весе — то, что нужно коптеру. Требует аккуратной зарядки/хранения по банкам.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Li-Po (литий-полимерный)"
+        },
+        {
+          "id": "b",
+          "text": "Свинцово-кислотный"
+        },
+        {
+          "id": "c",
+          "text": "Никель-кадмиевый (NiCd)"
+        },
+        {
+          "id": "d",
+          "text": "Щелочной AA"
+        }
+      ],
+      "resources": [
+        "https://radiocopter.ru/glossariy-lover/"
+      ]
+    },
+    {
+      "id": "hardware-002",
+      "topic": "hardware",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что означает маркировка «4S» на LiPo-аккумуляторе?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "S — число банок в последовательном соединении, задаёт напряжение: 4S ≈ 14.8 В номинал (16.8 В заряженный). P (реже) — параллельные банки, влияют на ёмкость.",
+      "options": [
+        {
+          "id": "a",
+          "text": "4 банки последовательно (номинал ~14.8 В, 4×3.7 В)"
+        },
+        {
+          "id": "b",
+          "text": "4 банки параллельно"
+        },
+        {
+          "id": "c",
+          "text": "Ёмкость 4000 мА·ч"
+        },
+        {
+          "id": "d",
+          "text": "Ток разряда 4 А"
+        }
+      ],
+      "resources": [
+        "https://radiocopter.ru/glossariy-lover/"
+      ]
+    },
+    {
+      "id": "hardware-003",
+      "topic": "hardware",
+      "difficulty": "hard",
+      "type": "numeric",
+      "question": "Гексакоптер: 6 моторов с пиковым током 30 А каждый. Какой минимальный суммарный ток разряда должна выдавать батарея (А)?",
+      "correct": [
+        "180"
+      ],
+      "explanation": "6 моторов × 30 А = 180 А максимального потребления. Батарея (через C-rating × ёмкость) должна выдавать не меньше, иначе просадка напряжения и риск отказа под нагрузкой. На практике берут запас.",
+      "resources": [
+        "https://rsr-olymp.ru/"
+      ]
+    },
+    {
+      "id": "hardware-004",
+      "topic": "hardware",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Как из C-rating и ёмкости LiPo получить максимальный ток разряда?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Максимальный длительный ток = C × ёмкость в ампер-часах. 5000 мА·ч = 5 Ач при 30C → 150 А. Отсюда подбирают C так, чтобы покрыть суммарный ток моторов.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ток(A) = C-rating × ёмкость(Ач)  (например, 30C × 5 Ач = 150 А)"
+        },
+        {
+          "id": "b",
+          "text": "Ток = C-rating / ёмкость"
+        },
+        {
+          "id": "c",
+          "text": "Ток = ёмкость / напряжение"
+        },
+        {
+          "id": "d",
+          "text": "Ток = число банок × 3.7"
+        }
+      ],
+      "resources": [
+        "https://rsr-olymp.ru/"
+      ]
+    },
+    {
+      "id": "hardware-005",
+      "topic": "hardware",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какова функция ESC (регулятора хода)?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "ESC (Electronic Speed Controller) преобразует управляющий сигнал в трёхфазное питание BLDC-мотора, задавая обороты. Его токовый рейтинг должен превышать пиковый ток мотора.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Управлять частотой вращения бесколлекторного мотора по сигналу от полётного контроллера"
+        },
+        {
+          "id": "b",
+          "text": "Хранить заряд как конденсатор питания"
+        },
+        {
+          "id": "c",
+          "text": "Стабилизировать курс вместо гироскопа"
+        },
+        {
+          "id": "d",
+          "text": "Передавать видео с камеры"
+        }
+      ],
+      "resources": [
+        "https://radiocopter.ru/glossariy-lover/"
+      ]
+    },
+    {
+      "id": "hardware-006",
+      "topic": "hardware",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какая связка датчиков обеспечивает позиционирование Optical Flow у Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Optical Flow оценивает смещение по «бегущей» картинке с нижней камеры, а лазерный дальномер даёт высоту для масштаба. Это позволяет удерживать позицию в помещении без GPS.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Направленная вниз камера + лазерный дальномер (высота)"
+        },
+        {
+          "id": "b",
+          "text": "GPS + магнитометр"
+        },
+        {
+          "id": "c",
+          "text": "Только барометр"
+        },
+        {
+          "id": "d",
+          "text": "Только ArUco-маркеры на потолке"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/programming.html"
+      ]
+    },
+    {
+      "id": "hardware-007",
+      "topic": "hardware",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что измеряет IMU полётного контроллера?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "IMU = акселерометр + гироскоп (часто + магнитометр). Из них автопилот оценивает ориентацию (крен/тангаж/рыскание) и ускорения — основа стабилизации.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Линейные ускорения (акселерометр) и угловые скорости (гироскоп)"
+        },
+        {
+          "id": "b",
+          "text": "Только высоту над землёй"
+        },
+        {
+          "id": "c",
+          "text": "Только заряд батареи"
+        },
+        {
+          "id": "d",
+          "text": "Только координаты GPS"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/sensor/"
+      ]
+    },
+    {
+      "id": "setup-001",
+      "topic": "setup",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Какой наземной станцией настраивают и калибруют PX4 на Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "QGroundControl (QGC) — GCS для PX4: прошивка, калибровка датчиков, настройка параметров, планирование миссий, графики телеметрии. Подключается по USB или Wi-Fi.",
+      "options": [
+        {
+          "id": "a",
+          "text": "QGroundControl"
+        },
+        {
+          "id": "b",
+          "text": "Google Earth"
+        },
+        {
+          "id": "c",
+          "text": "Blender"
+        },
+        {
+          "id": "d",
+          "text": "Wireshark"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/auto_setup.html"
+      ]
+    },
+    {
+      "id": "setup-002",
+      "topic": "setup",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "В каком режиме PX4 выполняется автономный (программный) полёт Clover?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "OFFBOARD — режим, в котором PX4 принимает целевые точки/скорости от внешнего компьютера (Raspberry Pi). API Clover переводит дрон в него автоматически (auto_arm).",
+      "options": [
+        {
+          "id": "a",
+          "text": "OFFBOARD"
+        },
+        {
+          "id": "b",
+          "text": "MANUAL"
+        },
+        {
+          "id": "c",
+          "text": "ACRO"
+        },
+        {
+          "id": "d",
+          "text": "RATTITUDE"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/programming.html"
+      ]
+    },
+    {
+      "id": "setup-003",
+      "topic": "setup",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что делает режим POSCTL?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "POSCTL (Position Control) удерживает позицию: отпущенные стики — дрон висит. Требует системы позиционирования (Optical Flow / маркеры / GPS). STABILIZED лишь выравнивает наклон, но не держит точку.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Удерживает позицию по горизонтали и высоте; стики задают скорость/смещение"
+        },
+        {
+          "id": "b",
+          "text": "Полностью ручное управление без стабилизации"
+        },
+        {
+          "id": "c",
+          "text": "Автоматически летит по загруженной миссии"
+        },
+        {
+          "id": "d",
+          "text": "Немедленно сажает дрон"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/auto_setup.html"
+      ]
+    },
+    {
+      "id": "setup-004",
+      "topic": "setup",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Как безопасно прервать автономный полёт в OFFBOARD?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Штатный способ вернуть контроль — переключателем режимов на пульте перевести дрон из OFFBOARD в ручной/стабилизированный режим. Оператор всегда должен быть готов это сделать.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Переключить дрон в другой режим тумблером на пульте радиоуправления"
+        },
+        {
+          "id": "b",
+          "text": "Выдернуть Wi-Fi антенну"
+        },
+        {
+          "id": "c",
+          "text": "Отправить navigate с z=0"
+        },
+        {
+          "id": "d",
+          "text": "Закрыть терминал на ноутбуке"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/programming.html"
+      ]
+    },
+    {
+      "id": "setup-005",
+      "topic": "setup",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "За что в PID-регуляторе отвечает интегральная (I) составляющая?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "I интегрирует ошибку во времени и «дожимает» остаточное отклонение (например, из-за ветра/дисбаланса). P реагирует на текущую ошибку, D демпфирует по её производной. Избыток I → раскачка/перерегулирование.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Устраняет постоянную статическую ошибку, накапливая её со временем"
+        },
+        {
+          "id": "b",
+          "text": "Ускоряет реакцию пропорционально текущей ошибке"
+        },
+        {
+          "id": "c",
+          "text": "Гасит колебания по скорости изменения ошибки"
+        },
+        {
+          "id": "d",
+          "text": "Ограничивает максимальную тягу"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/config/pid_tuning_guide_multicopter.html"
+      ]
+    },
+    {
+      "id": "setup-006",
+      "topic": "setup",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что обычно наблюдают при слишком большом коэффициенте P?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Слишком большой P делает систему перевозбуждённой — она «перелетает» цель и колеблется. Слишком малый P — вялая, медленная реакция. D помогает погасить эти колебания.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Автоколебания / раскачку вокруг заданного значения"
+        },
+        {
+          "id": "b",
+          "text": "Дрон вообще не реагирует"
+        },
+        {
+          "id": "c",
+          "text": "Медленное сползание без возврата"
+        },
+        {
+          "id": "d",
+          "text": "Полное отключение моторов"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/config/pid_tuning_guide_multicopter.html"
+      ]
+    },
+    {
+      "id": "math-001",
+      "topic": "math",
+      "difficulty": "easy",
+      "type": "single",
+      "question": "Сколько компонент у кватерниона, описывающего ориентацию?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Кватернион — 4 числа (x, y, z, w). В ROS ориентация в geometry_msgs/Quaternion хранится именно так; кватернионы избегают gimbal lock, свойственного углам Эйлера.",
+      "options": [
+        {
+          "id": "a",
+          "text": "4 (x, y, z, w)"
+        },
+        {
+          "id": "b",
+          "text": "3 (x, y, z)"
+        },
+        {
+          "id": "c",
+          "text": "2 (угол и ось)"
+        },
+        {
+          "id": "d",
+          "text": "9 (матрица 3×3)"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/tf2/Tutorials"
+      ]
+    },
+    {
+      "id": "math-002",
+      "topic": "math",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Каким осям традиционно соответствуют углы roll, pitch, yaw?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "В авиационной конвенции: крен (roll) вокруг продольной оси X, тангаж (pitch) вокруг поперечной Y, рыскание (yaw) вокруг вертикальной Z.",
+      "options": [
+        {
+          "id": "a",
+          "text": "roll — X (крен), pitch — Y (тангаж), yaw — Z (рыскание)"
+        },
+        {
+          "id": "b",
+          "text": "roll — Z, pitch — X, yaw — Y"
+        },
+        {
+          "id": "c",
+          "text": "Все три вокруг оси Z"
+        },
+        {
+          "id": "d",
+          "text": "roll — Y, pitch — Z, yaw — X"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/config/flight_controller_orientation.html"
+      ]
+    },
+    {
+      "id": "math-003",
+      "topic": "math",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какая известная проблема возникает у углов Эйлера при определённых ориентациях?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "При тангаже ±90° оси roll и yaw совпадают — теряется степень свободы (gimbal lock), появляются скачки. Поэтому автопилоты внутри считают в кватернионах.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Gimbal lock (потеря одной степени свободы при совпадении осей)"
+        },
+        {
+          "id": "b",
+          "text": "Деление на число банок аккумулятора"
+        },
+        {
+          "id": "c",
+          "text": "Переполнение целого типа"
+        },
+        {
+          "id": "d",
+          "text": "Потеря GPS-сигнала"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/tf2/Tutorials"
+      ]
+    },
+    {
+      "id": "math-004",
+      "topic": "math",
+      "difficulty": "hard",
+      "type": "numeric",
+      "question": "Евклидово расстояние между точками (0, 0, 2) и (3, 4, 2). Ответ числом.",
+      "correct": [
+        "5"
+      ],
+      "explanation": "d = sqrt((3−0)² + (4−0)² + (2−2)²) = sqrt(9 + 16 + 0) = sqrt(25) = 5. Это та же формула, по которой navigate_wait определяет, долетел ли дрон до цели.",
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "math-005",
+      "topic": "math",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Какими свойствами обладает матрица поворота (rotation matrix) в 3D?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Матрица поворота ортогональна (R·Rᵀ = I) и имеет det = +1 — сохраняет длины и углы, не отражает. Обратная равна транспонированной, что удобно для инверсии трансформаций.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Ортогональная, определитель = +1 (столбцы — единичные взаимно перпендикулярные векторы)"
+        },
+        {
+          "id": "b",
+          "text": "Симметричная с нулевым определителем"
+        },
+        {
+          "id": "c",
+          "text": "Может иметь любые значения без ограничений"
+        },
+        {
+          "id": "d",
+          "text": "Всегда диагональная"
+        }
+      ],
+      "resources": [
+        "http://wiki.ros.org/tf2"
+      ]
+    },
+    {
+      "id": "math-006",
+      "topic": "math",
+      "difficulty": "hard",
+      "type": "single",
+      "question": "Дрон летит по окружности радиуса R вокруг стартовой точки. Какая параметризация координат по времени верна?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "Окружность задаётся синусом/косинусом от угла ω·t; R — радиус, ω — угловая скорость. Именно так реализован облёт по кругу в примерах Clover (set_position в цикле с частотой 10 Гц).",
+      "options": [
+        {
+          "id": "a",
+          "text": "x = x0 + R·sin(ω·t),  y = y0 + R·cos(ω·t)"
+        },
+        {
+          "id": "b",
+          "text": "x = x0 + R·t,  y = y0 + R·t"
+        },
+        {
+          "id": "c",
+          "text": "x = x0 + R²,  y = y0 − R²"
+        },
+        {
+          "id": "d",
+          "text": "x = x0 / t,  y = y0 / t"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "math-007",
+      "topic": "math",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Чему в радианах равен поворот на 90°?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "180° = π рад, значит 90° = π/2. В коде это часто пишут как math.pi/2. Углы в ROS/Clover задаются в радианах.",
+      "options": [
+        {
+          "id": "a",
+          "text": "π/2"
+        },
+        {
+          "id": "b",
+          "text": "π"
+        },
+        {
+          "id": "c",
+          "text": "π/4"
+        },
+        {
+          "id": "d",
+          "text": "2π"
+        }
+      ],
+      "resources": [
+        "https://clover.coex.tech/ru/snippets.html"
+      ]
+    },
+    {
+      "id": "math-008",
+      "topic": "math",
+      "difficulty": "medium",
+      "type": "single",
+      "question": "Что означает соотношение тяга/вес (thrust-to-weight ratio) больше 1?",
+      "correct": [
+        "a"
+      ],
+      "explanation": "T/W > 1 — обязательное условие взлёта (есть избыток тяги над весом). Для запаса на манёвры и ветер обычно проектируют T/W ≈ 2 и выше.",
+      "options": [
+        {
+          "id": "a",
+          "text": "Суммарная тяга моторов превышает вес — дрон способен ускоряться вверх; для манёвренности берут ≥ 2"
+        },
+        {
+          "id": "b",
+          "text": "Дрон не сможет взлететь"
+        },
+        {
+          "id": "c",
+          "text": "Батарея разряжена"
+        },
+        {
+          "id": "d",
+          "text": "Моторы вращаются в разные стороны"
+        }
+      ],
+      "resources": [
+        "https://docs.px4.io/main/en/config_mc/pid_tuning_guide_multicopter_basic.html"
+      ]
+    }
+  ]
+}
