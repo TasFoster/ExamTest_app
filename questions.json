@@ -58,6 +58,15 @@
     ],
     "total_questions": 54
   },
+  "config": {
+    "mode": "single",
+    "ticket_size": 10,
+    "max_attempts": 3,
+    "time_limit_sec": 3600,
+    "pass_threshold": 60,
+    "shuffle_questions": true,
+    "shuffle_options": true
+  },
   "questions": [
     {
       "id": "ros-001",

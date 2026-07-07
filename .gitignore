@@ -14,8 +14,15 @@ env/
 # Test result files generated at runtime
 results_*.json
 
+# Generated at build time by admin_app.py — contains embedded encrypted questions.
+# Regenerated on every build; never commit (holds the exam payload).
+build_payload.py
+
 # OS / IDE
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Local Claude Code settings (personal permission allowlist)
+.claude/settings.local.json

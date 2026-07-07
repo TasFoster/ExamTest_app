@@ -5,11 +5,23 @@
 Режим: диагностика (без подсказок во время теста).
 Антисписывание: полноэкранный kiosk, блокировка Alt+Tab / Win / Alt+F4 / Ctrl+Esc
                 через низкоуровневый клавиатурный хук (WH_KEYBOARD_LL, только ctypes).
-Выход: только после завершения теста. Проходящий предупреждается на старте.
-Результат: results_<имя>_<дата>.json рядом с приложением (exe), с полным разбором.
 
-Собирается в один .exe через PyInstaller (--onefile). questions.json бандлится внутрь,
-но при наличии questions.json рядом с exe используется внешний файл.
+Банк вопросов вшивается в exe в ЗАШИФРОВАННОМ виде админ-приложением (admin_app.py)
+и расшифровывается в памяти. При запуске из исходников (без сборки) читается внешний
+questions.json рядом со скриптом.
+
+Настройки теста берутся из блока "config" банка вопросов:
+  * mode            — "single" (единый тест: все вопросы) | "tickets" (случайный билет)
+  * ticket_size     — число вопросов в билете (для mode="tickets")
+  * max_attempts    — сколько раз можно пройти тест на данном ПК (по умолчанию 3)
+  * time_limit_sec  — лимит времени на тест
+  * pass_threshold  — порог зачёта в процентах
+  * shuffle_*       — перемешивание вопросов/вариантов
+
+Попытки: один счётчик на ПК (скрытый файл + реестр). Попытка списывается в момент
+старта. Перезагрузка ПК во время активного теста сжигает попытку и пишется в
+результат с пометкой «прервано». По исчерпании попыток вход в тест закрыт.
+Сброс счётчика — скрытая комбинация Ctrl+Alt+Shift+R на стартовом экране + пароль.
 """
 
 import os
@@ -18,10 +30,21 @@ import json
 import random
 import ctypes
 import ctypes.wintypes as wt
+import hashlib
 import threading
 import datetime
 import tkinter as tk
 from tkinter import font as tkfont
+
+import crypto_util as cu
+from attempt_guard import AttemptGuard
+
+# Встроенный зашифрованный банк (создаётся админ-приложением при сборке).
+try:
+    import build_payload  # type: ignore
+except Exception:
+    build_payload = None
+
 
 # ----------------------------------------------------------------------------
 # Пути: где искать questions.json и куда писать результат (рядом с exe/скриптом)
@@ -39,8 +62,21 @@ def resource_dir():
     return getattr(sys, "_MEIPASS", app_dir())
 
 
+DEV_ADMIN_PASSWORD = "admin"  # используется ТОЛЬКО при запуске из исходников
+
+
 def load_questions():
-    """Приоритет: внешний questions.json рядом с exe -> бандленный ресурс."""
+    """Приоритет: встроенный зашифрованный банк -> внешний questions.json.
+
+    Возвращает (data, source_path, admin_hash|None).
+    """
+    if build_payload is not None and getattr(build_payload, "BUILD", None):
+        b = build_payload.BUILD
+        key = cu.derive_key(cu.unb64(b["salt"]))
+        raw = cu.decrypt(cu.unb64(b["blob"]), key)
+        data = json.loads(raw.decode("utf-8"))
+        return data, "<встроенный банк>", b.get("admin")
+
     candidates = [
         os.path.join(app_dir(), "questions.json"),
         os.path.join(resource_dir(), "questions.json"),
@@ -48,10 +84,169 @@ def load_questions():
     for path in candidates:
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
-                return json.load(f), path
+                return json.load(f), path, None
     raise FileNotFoundError(
-        "Не найден questions.json (ни рядом с приложением, ни внутри него)."
+        "Не найден банк вопросов (ни встроенный, ни questions.json рядом с приложением)."
     )
+
+
+def read_config(data):
+    """Настройки теста из data['config'] с разумными значениями по умолчанию."""
+    defaults = {
+        "mode": "single",
+        "ticket_size": 10,
+        "max_attempts": 3,
+        "time_limit_sec": 3600,
+        "pass_threshold": 60,
+        "shuffle_questions": True,
+        "shuffle_options": True,
+    }
+    cfg = dict(defaults)
+    src = data.get("config") or data.get("meta", {}).get("config") or {}
+    for k in defaults:
+        if k in src and src[k] is not None:
+            cfg[k] = src[k]
+    if cfg["mode"] not in ("single", "tickets"):
+        cfg["mode"] = "single"
+    return cfg
+
+
+def compute_app_id(data):
+    """Стабильный идентификатор сборки/банка для привязки счётчика попыток."""
+    if build_payload is not None and getattr(build_payload, "BUILD", None):
+        return build_payload.BUILD.get("app_id", "default")
+    meta = data.get("meta", {})
+    key = "%s|%s" % (meta.get("title", ""), meta.get("version", ""))
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+# ----------------------------------------------------------------------------
+# Отбор вопросов под режим
+# ----------------------------------------------------------------------------
+
+def select_questions(data, cfg, ids=None):
+    """Формирует список вопросов под режим.
+
+    Если ids задан (восстановление прерванной сессии) — берём именно эти вопросы
+    в этом порядке. Иначе строим набор по режиму.
+    """
+    bank = list(data.get("questions", []))
+    by_id = {q["id"]: q for q in bank}
+
+    if ids is not None:
+        return [by_id[i] for i in ids if i in by_id]
+
+    if cfg["mode"] == "tickets":
+        n = min(int(cfg["ticket_size"]), len(bank))
+        chosen = random.sample(bank, n) if n > 0 else []
+    else:
+        chosen = list(bank)
+
+    if cfg["shuffle_questions"]:
+        random.shuffle(chosen)
+    return chosen
+
+
+# ----------------------------------------------------------------------------
+# Оценивание (общее для штатного и прерванного завершения)
+# ----------------------------------------------------------------------------
+
+def check_answer(q, sel):
+    if sel in (None, ""):
+        return False
+    if q.get("type") == "numeric":
+        try:
+            return abs(float(str(sel).replace(",", ".")) -
+                       float(str(q["correct"][0]))) < 1e-6
+        except (ValueError, KeyError, IndexError):
+            return False
+    return sel in set(q.get("correct", []))
+
+
+def build_result(questions, answers, meta, topics, cfg, participant,
+                 start_dt, end_dt, *, auto=False, interrupted=False,
+                 reason=None, focus_losses=0, blocked=0, mode="single"):
+    """answers: {id: selected}. Возвращает словарь результата."""
+    duration = int((end_dt - start_dt).total_seconds()) if start_dt and end_dt else 0
+    per_topic, details, total_correct = {}, [], 0
+
+    for q in questions:
+        sel = answers.get(q["id"])
+        ok = check_answer(q, sel)
+        total_correct += 1 if ok else 0
+        tid = q.get("topic", "?")
+        per_topic.setdefault(tid, {"correct": 0, "total": 0})
+        per_topic[tid]["total"] += 1
+        per_topic[tid]["correct"] += 1 if ok else 0
+        details.append({
+            "id": q["id"], "topic": tid, "topic_name": topics.get(tid, tid),
+            "difficulty": q.get("difficulty"), "type": q.get("type"),
+            "question": q["question"], "selected": sel if sel != "" else None,
+            "correct_answer": q.get("correct"), "is_correct": ok,
+            "explanation": q.get("explanation", ""), "resources": q.get("resources", []),
+        })
+
+    topics_summary = []
+    for tid, v in per_topic.items():
+        pct = round(100.0 * v["correct"] / v["total"], 1) if v["total"] else 0.0
+        topics_summary.append({
+            "topic": tid, "topic_name": topics.get(tid, tid),
+            "correct": v["correct"], "total": v["total"], "percent": pct,
+        })
+    topics_summary.sort(key=lambda x: x["percent"])
+
+    total_q = len(questions)
+    percent = round(100.0 * total_correct / total_q, 1) if total_q else 0.0
+    threshold = float(cfg.get("pass_threshold", 60))
+    passed = percent >= threshold
+
+    return {
+        "participant": participant,
+        "mode": mode,
+        "status": "interrupted" if interrupted else "completed",
+        "interrupted_reason": reason,
+        "started_at": start_dt.isoformat(timespec="seconds") if start_dt else None,
+        "finished_at": end_dt.isoformat(timespec="seconds") if end_dt else None,
+        "duration_seconds": duration,
+        "auto_submitted_on_timeout": auto,
+        "test_title": meta.get("title", ""),
+        "test_version": meta.get("version", ""),
+        "score": {
+            "correct": total_correct, "total": total_q, "percent": percent,
+            "pass_threshold": threshold, "passed": passed,
+        },
+        "by_topic": topics_summary,
+        "anti_cheat": {
+            "window_focus_losses": focus_losses,
+            "blocked_hotkey_attempts": blocked,
+        },
+        "answers": details,
+    }
+
+
+def write_results(result, participant, start_dt):
+    """Пишет result рядом с exe. Возвращает (out_path|None, err|None)."""
+    safe = "".join(c if c.isalnum() or c in " _-" else "_"
+                   for c in (participant or "")).strip().replace(" ", "_")
+    stamp = (start_dt or datetime.datetime.now()).strftime("%Y-%m-%d_%H-%M")
+    suffix = "_прервано" if result.get("status") == "interrupted" else ""
+    fname = "results_%s_%s%s.json" % (safe or "anon", stamp, suffix)
+    out_path = os.path.join(app_dir(), fname)
+    err = None
+    try:
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        err = str(e)
+        try:
+            out_path = os.path.join(os.path.expanduser("~"), fname)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+            err = "Не удалось записать рядом с приложением (%s). Сохранено в: %s" % (e, out_path)
+        except Exception as e2:
+            err = "Не удалось сохранить результат: %s / %s" % (e, e2)
+            out_path = None
+    return out_path, err
 
 
 # ----------------------------------------------------------------------------
@@ -179,7 +374,6 @@ class KeyboardGuard:
 # Приложение
 # ----------------------------------------------------------------------------
 
-TIME_LIMIT_SEC = 60 * 60          # 60 минут, авто-сдача
 BG = "#0f1220"
 CARD = "#1b1f35"
 FG = "#e8eaf2"
@@ -191,34 +385,61 @@ SEL = "#2a3560"
 
 
 class TestApp:
-    def __init__(self, root, data, source_path):
+    def __init__(self, root, data, source_path, admin_hash):
         self.root = root
         self.data = data
         self.meta = data.get("meta", {})
+        self.cfg = read_config(data)
         self.topics = {t["id"]: t["name"] for t in self.meta.get("topics", [])}
         self.source_path = source_path
+        self.admin_hash = admin_hash
+        self.app_id = compute_app_id(data)
 
-        # Перемешиваем вопросы и варианты
-        self.questions = list(data.get("questions", []))
-        random.shuffle(self.questions)
-        for q in self.questions:
-            if q.get("options"):
-                opts = list(q["options"])
-                random.shuffle(opts)
-                q["_shuffled_options"] = opts
+        self.guard = AttemptGuard(self.app_id, self.cfg["max_attempts"])
 
-        self.answers = {}          # id -> {"selected":..., "correct":bool}
+        self.questions = []
+        self.answers = {}          # id -> selected
         self.idx = 0
         self.participant = ""
         self.finished = False
+        self.started = False
         self.start_dt = None
-        self.remaining = TIME_LIMIT_SEC
+        self.remaining = int(self.cfg["time_limit_sec"])
 
-        self.guard = KeyboardGuard()
+        self.kb = KeyboardGuard()
 
         self._setup_window()
         self._build_fonts()
-        self.show_welcome()
+        self._handle_pending_interrupted()
+        if self.guard.locked:
+            self.show_locked()
+        else:
+            self.show_welcome()
+
+    # --- обработка прерванной попытки при запуске ----------------------------
+
+    def _handle_pending_interrupted(self):
+        session, reason = self.guard.pending_interrupted()
+        if reason is None:
+            return
+        # Попытка уже была списана на старте; фиксируем прерывание в результате.
+        try:
+            if session:
+                qs = select_questions(self.data, self.cfg, ids=session.get("question_ids"))
+                start_dt = None
+                if session.get("started_at"):
+                    start_dt = datetime.datetime.fromisoformat(session["started_at"])
+                result = build_result(
+                    qs, session.get("answers", {}), self.meta, self.topics, self.cfg,
+                    session.get("participant", "неизвестно"), start_dt,
+                    datetime.datetime.now(), interrupted=True, reason=reason,
+                    focus_losses=session.get("focus_losses", 0),
+                    blocked=session.get("blocked", 0), mode=session.get("mode", self.cfg["mode"]))
+                write_results(result, session.get("participant", "anon"), start_dt)
+        except Exception:
+            pass
+        finally:
+            self.guard.clear_interrupted()
 
     # --- окно / kiosk -------------------------------------------------------
 
@@ -228,10 +449,10 @@ class TestApp:
         self.root.attributes("-fullscreen", True)
         self.root.attributes("-topmost", True)
         self.root.protocol("WM_DELETE_WINDOW", self._deny_close)
-        # Возврат фокуса + повторное «наверх», если что-то перекрыло окно
         self.root.bind("<FocusOut>", self._on_focus_out)
+        self.root.bind_all("<Control-Alt-Shift-R>", self._admin_reset_prompt)
         self.focus_losses = 0
-        self.guard.start()
+        self.kb.start()
         self._reassert_topmost()
         self._watchdog()
 
@@ -242,21 +463,16 @@ class TestApp:
             self.root.after(1500, self._reassert_topmost)
 
     def _on_focus_out(self, _event):
-        # ВАЖНО: <FocusOut> на root срабатывает и на ВНУТРЕННИЕ переходы фокуса
-        # (клик в поле ввода, выбор радиокнопки, открытие диалога). Нельзя
-        # безусловно дёргать focus_force — иначе фокус вырывается из полей и
-        # диалогов, а шторм событий подвешивает систему вместе с клав. хуком.
-        # Реагируем только если фокус ушёл из приложения ЦЕЛИКОМ.
-        if self.finished:
+        # <FocusOut> на root срабатывает и на ВНУТРЕННИЕ переходы фокуса.
+        # Реагируем только если фокус ушёл из приложения ЦЕЛИКОМ и тест идёт.
+        if self.finished or not self.started:
             return
         self.root.after(150, self._check_focus_left_app)
 
     def _check_focus_left_app(self):
-        if self.finished:
+        if self.finished or not self.started:
             return
         try:
-            # focus_displayof() == None  <=>  фокус в ДРУГОМ приложении.
-            # При внутренних переходах он вернёт виджет (не None) — не трогаем.
             if self.root.focus_displayof() is None:
                 self.focus_losses += 1
                 self.root.deiconify()
@@ -266,11 +482,9 @@ class TestApp:
             pass
 
     def _watchdog(self):
-        # Лёгкий сторож: подхватывает аварийный выход проктора (Ctrl+Shift+Q),
-        # чтобы зависание приложения никогда не требовало перезагрузки.
         if self.finished:
             return
-        if self.guard.emergency:
+        if self.kb.emergency:
             self._emergency_exit()
             return
         self.root.after(200, self._watchdog)
@@ -278,17 +492,18 @@ class TestApp:
     def _emergency_exit(self):
         self.finished = True
         try:
-            self.guard.release()
+            self.kb.release()
         except Exception:
             pass
         try:
             self.root.attributes("-topmost", False)
         except Exception:
             pass
+        # Аварийный выход проктора во время теста -> сессия остаётся открытой,
+        # при следующем запуске отработает как прерванная.
         self.root.destroy()
 
     def _deny_close(self):
-        # Закрыть окно до завершения теста нельзя
         if not self.finished:
             return
         self._exit()
@@ -315,35 +530,60 @@ class TestApp:
         card.place(relx=0.5, rely=0.5, anchor="center")
         return card
 
-    # --- экран 1: приветствие / согласие / имя ------------------------------
+    # --- экран: попытки исчерпаны -------------------------------------------
+
+    def show_locked(self):
+        self._clear()
+        card = self._center_card()
+        tk.Label(card, text="Попытки исчерпаны", font=self.f_title, bg=CARD, fg=BAD,
+                 wraplength=900, justify="center").pack(padx=80, pady=(46, 10))
+        tk.Label(card,
+                 text=("Все %d попыток на этом компьютере израсходованы.\n"
+                       "Вход в тест закрыт.\n\n"
+                       "Для сброса обратитесь к администратору."
+                       % self.guard.max),
+                 font=self.f_opt, bg=CARD, fg=FG, justify="center",
+                 wraplength=760).pack(padx=80, pady=(0, 18))
+        tk.Button(card, text="Закрыть", font=self.f_h, bg=CARD, fg=FG, relief="flat",
+                  padx=40, pady=12, cursor="hand2", activebackground=SEL,
+                  activeforeground=FG, command=self._exit).pack(pady=(6, 44))
+
+    # --- экран: приветствие / согласие / имя --------------------------------
 
     def show_welcome(self):
         self._clear()
         card = self._center_card()
-        pad = {"padx": 60, "pady": 8}
+        pad = {"padx": 60, "pady": 6}
+
+        mode_name = "Билеты" if self.cfg["mode"] == "tickets" else "Единый тест"
+        if self.cfg["mode"] == "tickets":
+            count = min(int(self.cfg["ticket_size"]), len(self.data.get("questions", [])))
+        else:
+            count = len(self.data.get("questions", []))
+        minutes = int(self.cfg["time_limit_sec"]) // 60
 
         tk.Label(card, text=self.meta.get("title", "Диагностический тест"),
                  font=self.f_title, bg=CARD, fg=FG, wraplength=900,
-                 justify="center").pack(padx=60, pady=(40, 6))
-        tk.Label(card, text="Диагностический режим · %d вопросов · лимит 60 минут"
-                 % len(self.questions),
+                 justify="center").pack(padx=60, pady=(38, 6))
+        tk.Label(card, text="Режим: %s · %d вопросов · лимит %d мин · попыток осталось: %d/%d"
+                 % (mode_name, count, minutes, self.guard.remaining(), self.guard.max),
                  font=self.f_small, bg=CARD, fg=MUTED).pack(**pad)
 
         warn = (
             "ВНИМАНИЕ. Это тест с защитой от списывания.\n\n"
             "• После старта откроется полноэкранный режим.\n"
-            "• Переключение на другие окна заблокировано (Alt+Tab, клавиша Win и т.п. не работают).\n"
+            "• Переключение на другие окна заблокировано (Alt+Tab, клавиша Win и т.п.).\n"
             "• Выйти из теста можно ТОЛЬКО пройдя его до конца.\n"
-            "• Все попытки переключить окно фиксируются в результате.\n"
-            "• На весь тест даётся 60 минут. По истечении — автоматическая сдача.\n\n"
+            "• Попытка списывается сразу при старте.\n"
+            "• Перезагрузка ПК во время теста аннулирует попытку.\n"
+            "• По истечении времени — автоматическая сдача.\n\n"
             "Отвечайте самостоятельно. Удачи!"
         )
-        box = tk.Label(card, text=warn, font=self.f_opt, bg="#241a2b", fg="#ffd7a8",
-                       justify="left", wraplength=860, padx=24, pady=20)
-        box.pack(padx=60, pady=16)
+        tk.Label(card, text=warn, font=self.f_opt, bg="#241a2b", fg="#ffd7a8",
+                 justify="left", wraplength=860, padx=24, pady=18).pack(padx=60, pady=14)
 
         row = tk.Frame(card, bg=CARD)
-        row.pack(pady=(6, 4))
+        row.pack(pady=(4, 4))
         tk.Label(row, text="Фамилия и имя / позывной:", font=self.f_opt,
                  bg=CARD, fg=FG).pack(side="left", padx=(0, 12))
         self.name_var = tk.StringVar()
@@ -355,11 +595,10 @@ class TestApp:
         self.err_lbl = tk.Label(card, text="", font=self.f_small, bg=CARD, fg=BAD)
         self.err_lbl.pack()
 
-        start_btn = tk.Button(card, text="Начать тест", font=self.f_h, bg=ACCENT, fg="white",
-                              activebackground="#4a76e0", activeforeground="white",
-                              relief="flat", padx=40, pady=12, cursor="hand2",
-                              command=self._start_test)
-        start_btn.pack(pady=(14, 44))
+        tk.Button(card, text="Начать тест", font=self.f_h, bg=ACCENT, fg="white",
+                  activebackground="#4a76e0", activeforeground="white",
+                  relief="flat", padx=40, pady=12, cursor="hand2",
+                  command=self._start_test).pack(pady=(12, 40))
         entry.bind("<Return>", lambda e: self._start_test())
 
     def _start_test(self):
@@ -367,10 +606,43 @@ class TestApp:
         if len(name) < 2:
             self.err_lbl.config(text="Введите фамилию и имя (минимум 2 символа).")
             return
+        if self.guard.remaining() <= 0:
+            self.show_locked()
+            return
+
         self.participant = name
+        self.questions = select_questions(self.data, self.cfg)
+        for q in self.questions:
+            if q.get("options"):
+                opts = list(q["options"])
+                if self.cfg["shuffle_options"]:
+                    random.shuffle(opts)
+                q["_shuffled_options"] = opts
+
         self.start_dt = datetime.datetime.now()
+        self.remaining = int(self.cfg["time_limit_sec"])
+        self.started = True
+
+        # Попытка списывается ЗДЕСЬ, при старте. Сохраняем снимок сессии.
+        try:
+            self.guard.begin_attempt(self._session_snapshot())
+        except RuntimeError:
+            self.show_locked()
+            return
+
         self.show_question()
         self._tick()
+
+    def _session_snapshot(self):
+        return {
+            "participant": self.participant,
+            "started_at": self.start_dt.isoformat(timespec="seconds") if self.start_dt else None,
+            "mode": self.cfg["mode"],
+            "question_ids": [q["id"] for q in self.questions],
+            "answers": dict(self.answers),
+            "focus_losses": self.focus_losses,
+            "blocked": self.kb.blocked_attempts,
+        }
 
     # --- таймер -------------------------------------------------------------
 
@@ -393,7 +665,6 @@ class TestApp:
         self._clear()
         q = self.questions[self.idx]
 
-        # Верхняя панель: прогресс + таймер
         top = tk.Frame(self.root, bg=BG)
         top.pack(fill="x", padx=40, pady=(24, 6))
         tk.Label(top, text="Вопрос %d из %d" % (self.idx + 1, len(self.questions)),
@@ -404,14 +675,12 @@ class TestApp:
         tk.Label(top, text="  ·  %s  ·  %s" % (topic, q.get("difficulty", "")),
                  font=self.f_small, bg=BG, fg=MUTED).pack(side="left", padx=8)
 
-        # Прогресс-бар (простая полоса)
         bar_bg = tk.Frame(self.root, bg="#2a2f4a", height=6)
         bar_bg.pack(fill="x", padx=40)
         frac = (self.idx + 1) / len(self.questions)
         bar = tk.Frame(bar_bg, bg=ACCENT, height=6)
         bar.place(relwidth=frac, relheight=1)
 
-        # Тело вопроса
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=40, pady=20)
 
@@ -419,11 +688,11 @@ class TestApp:
                  wraplength=1100, justify="left").pack(anchor="w", pady=(4, 12))
 
         if q.get("code"):
-            code = tk.Label(body, text=q["code"], font=self.f_mono, bg="#0b0e1a",
-                            fg="#c8e1ff", justify="left", padx=16, pady=12)
-            code.pack(anchor="w", pady=(0, 14), fill="x")
+            tk.Label(body, text=q["code"], font=self.f_mono, bg="#0b0e1a",
+                     fg="#c8e1ff", justify="left", padx=16, pady=12).pack(
+                anchor="w", pady=(0, 14), fill="x")
 
-        prev = self.answers.get(q["id"], {}).get("selected")
+        prev = self.answers.get(q["id"])
 
         if q.get("type") == "numeric":
             self.answer_var = tk.StringVar(value=prev if prev is not None else "")
@@ -436,18 +705,16 @@ class TestApp:
             e.pack(side="left", ipady=6, ipadx=6)
             e.focus_set()
         else:
-            # single / code — радиокнопки
             self.answer_var = tk.StringVar(value=prev if prev is not None else "")
             for opt in q["_shuffled_options"]:
-                rb = tk.Radiobutton(
+                tk.Radiobutton(
                     body, text=opt["text"], value=opt["id"], variable=self.answer_var,
                     font=self.f_opt, bg=BG, fg=FG, selectcolor=SEL,
                     activebackground=BG, activeforeground=FG, anchor="w",
                     wraplength=1050, justify="left", padx=10, pady=8,
-                    highlightthickness=0, indicatoron=True, cursor="hand2")
-                rb.pack(anchor="w", fill="x", pady=3)
+                    highlightthickness=0, indicatoron=True, cursor="hand2").pack(
+                    anchor="w", fill="x", pady=3)
 
-        # Нижняя панель навигации
         nav = tk.Frame(self.root, bg=BG)
         nav.pack(fill="x", padx=40, pady=(0, 30))
 
@@ -457,8 +724,7 @@ class TestApp:
                       activebackground=SEL, activeforeground=FG,
                       command=self._go_prev).pack(side="left")
 
-        answered = sum(1 for a in self.answers.values()
-                       if a.get("selected") not in (None, ""))
+        answered = sum(1 for v in self.answers.values() if v not in (None, ""))
         tk.Label(nav, text="Отвечено: %d / %d" % (answered, len(self.questions)),
                  font=self.f_small, bg=BG, fg=MUTED).pack(side="left", padx=20)
 
@@ -474,20 +740,12 @@ class TestApp:
     def _save_current(self):
         q = self.questions[self.idx]
         sel = self.answer_var.get().strip()
-        correct = self._check(q, sel)
-        self.answers[q["id"]] = {"selected": sel if sel != "" else None,
-                                 "correct": correct}
-
-    def _check(self, q, sel):
-        if sel in (None, ""):
-            return False
-        if q.get("type") == "numeric":
-            try:
-                return abs(float(sel.replace(",", ".")) -
-                           float(str(q["correct"][0]))) < 1e-6
-            except ValueError:
-                return False
-        return sel in set(q.get("correct", []))
+        self.answers[q["id"]] = sel if sel != "" else None
+        # Периодически фиксируем прогресс, чтобы при прерывании было что записать.
+        try:
+            self.guard.save_progress(self._session_snapshot())
+        except Exception:
+            pass
 
     def _go_prev(self):
         self._save_current()
@@ -504,19 +762,14 @@ class TestApp:
             self.show_question()
 
     def _confirm_finish(self):
-        # Оверлей ВНУТРИ главного окна, а не отдельный Toplevel: цикл
-        # _reassert_topmost каждые 1.5 с поднимает полноэкранный root наверх и
-        # перекрыл бы отдельное окно диалога — пользователь не успевал нажать
-        # «Завершить». Оверлей — часть root, поднимается вместе с ним.
         overlay = tk.Frame(self.root, bg="#05070f")
         overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
         overlay.lift()
-
         card = tk.Frame(overlay, bg=CARD)
         card.place(relx=0.5, rely=0.5, anchor="center")
 
         unanswered = sum(1 for q in self.questions
-                         if self.answers.get(q["id"], {}).get("selected") in (None, ""))
+                         if self.answers.get(q["id"]) in (None, ""))
         msg = "Завершить тест и сохранить результат?"
         if unanswered:
             msg += "\n\nБез ответа: %d вопрос(ов) — они пойдут как неверные." % unanswered
@@ -537,106 +790,23 @@ class TestApp:
     def finish(self, auto=False):
         if self.finished:
             return
-        if not auto:
-            # текущий ответ уже сохранён в _go_next; при авто — сохраняем то, что видно
-            pass
-        else:
+        if auto:
             try:
                 self._save_current()
             except Exception:
                 pass
         self.finished = True
-        self.guard.release()
+        self.kb.release()
         self.root.attributes("-topmost", False)
+        self.guard.end_attempt()   # штатное завершение — попытка закрыта
 
-        result, out_path, err = self._write_results(auto)
+        result = build_result(
+            self.questions, self.answers, self.meta, self.topics, self.cfg,
+            self.participant, self.start_dt, datetime.datetime.now(),
+            auto=auto, focus_losses=self.focus_losses,
+            blocked=self.kb.blocked_attempts, mode=self.cfg["mode"])
+        out_path, err = write_results(result, self.participant, self.start_dt)
         self._show_summary(result, out_path, err, auto)
-
-    def _build_result(self, auto):
-        end_dt = datetime.datetime.now()
-        duration = int((end_dt - self.start_dt).total_seconds())
-
-        per_topic = {}
-        details = []
-        total_correct = 0
-        for q in self.questions:
-            a = self.answers.get(q["id"], {"selected": None, "correct": False})
-            ok = bool(a.get("correct"))
-            total_correct += 1 if ok else 0
-            tid = q.get("topic", "?")
-            per_topic.setdefault(tid, {"correct": 0, "total": 0})
-            per_topic[tid]["total"] += 1
-            per_topic[tid]["correct"] += 1 if ok else 0
-            details.append({
-                "id": q["id"],
-                "topic": tid,
-                "topic_name": self.topics.get(tid, tid),
-                "difficulty": q.get("difficulty"),
-                "type": q.get("type"),
-                "question": q["question"],
-                "selected": a.get("selected"),
-                "correct_answer": q.get("correct"),
-                "is_correct": ok,
-                "explanation": q.get("explanation", ""),
-                "resources": q.get("resources", []),
-            })
-
-        topics_summary = []
-        for tid, v in per_topic.items():
-            pct = round(100.0 * v["correct"] / v["total"], 1) if v["total"] else 0.0
-            topics_summary.append({
-                "topic": tid,
-                "topic_name": self.topics.get(tid, tid),
-                "correct": v["correct"],
-                "total": v["total"],
-                "percent": pct,
-            })
-        topics_summary.sort(key=lambda x: x["percent"])
-
-        total_q = len(self.questions)
-        return {
-            "participant": self.participant,
-            "started_at": self.start_dt.isoformat(timespec="seconds"),
-            "finished_at": end_dt.isoformat(timespec="seconds"),
-            "duration_seconds": duration,
-            "auto_submitted_on_timeout": auto,
-            "test_title": self.meta.get("title", ""),
-            "test_version": self.meta.get("version", ""),
-            "score": {
-                "correct": total_correct,
-                "total": total_q,
-                "percent": round(100.0 * total_correct / total_q, 1) if total_q else 0.0,
-            },
-            "by_topic": topics_summary,
-            "anti_cheat": {
-                "window_focus_losses": self.focus_losses,
-                "blocked_hotkey_attempts": self.guard.blocked_attempts,
-            },
-            "answers": details,
-        }
-
-    def _write_results(self, auto):
-        result = self._build_result(auto)
-        safe = "".join(c if c.isalnum() or c in " _-" else "_"
-                       for c in self.participant).strip().replace(" ", "_")
-        stamp = self.start_dt.strftime("%Y-%m-%d_%H-%M")
-        fname = "results_%s_%s.json" % (safe or "anon", stamp)
-        out_path = os.path.join(app_dir(), fname)
-        err = None
-        try:
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=2)
-        except Exception as e:  # запись рядом с exe не удалась — пишем в домашний
-            err = str(e)
-            try:
-                out_path = os.path.join(os.path.expanduser("~"), fname)
-                with open(out_path, "w", encoding="utf-8") as f:
-                    json.dump(result, f, ensure_ascii=False, indent=2)
-                err = "Не удалось записать рядом с приложением (%s). Сохранено в: %s" % (e, out_path)
-            except Exception as e2:
-                err = "Не удалось сохранить результат: %s / %s" % (e, e2)
-                out_path = None
-        return result, out_path, err
 
     def _show_summary(self, result, out_path, err, auto):
         self._clear()
@@ -649,28 +819,27 @@ class TestApp:
         tk.Label(wrap, text=head, font=self.f_title, bg=BG, fg=FG).pack(pady=(10, 4))
 
         sc = result["score"]
+        verdict = "ЗАЧЁТ" if sc["passed"] else "НЕЗАЧЁТ"
+        vcol = GOOD if sc["passed"] else BAD
         tk.Label(wrap, text="Участник: %s     Результат: %d / %d  (%.1f%%)     Время: %s"
                  % (result["participant"], sc["correct"], sc["total"], sc["percent"],
                     self._fmt_dur(result["duration_seconds"])),
-                 font=self.f_h, bg=BG, fg=ACCENT).pack(pady=(0, 16))
+                 font=self.f_h, bg=BG, fg=ACCENT).pack(pady=(0, 6))
+        tk.Label(wrap, text="%s  (порог зачёта: %.0f%%)" % (verdict, sc["pass_threshold"]),
+                 font=self.f_h, bg=BG, fg=vcol).pack(pady=(0, 14))
 
-        # Уведомление о сохранённом файле — акцентно
         if out_path:
-            note = ("✓ Результаты сохранены в файл рядом с приложением:\n%s"
-                    % out_path)
-            fg = GOOD
-            box_bg = "#14261d"
+            note = "✓ Результаты сохранены в файл рядом с приложением:\n%s" % out_path
+            fg, box_bg = GOOD, "#14261d"
         else:
             note = "⚠ " + (err or "Результат не удалось сохранить.")
-            fg = BAD
-            box_bg = "#2b1414"
+            fg, box_bg = BAD, "#2b1414"
         if err and out_path:
             note += "\n(%s)" % err
         tk.Label(wrap, text=note, font=self.f_opt, bg=box_bg, fg=fg,
                  justify="center", wraplength=1100, padx=24, pady=16).pack(
             fill="x", pady=(0, 18))
 
-        # Разбивка по темам (карта пробелов)
         tk.Label(wrap, text="Результат по темам (снизу — самые слабые):",
                  font=self.f_h, bg=BG, fg=FG).pack(anchor="w", pady=(6, 8))
         grid = tk.Frame(wrap, bg=BG)
@@ -684,8 +853,8 @@ class TestApp:
             track.pack(side="left", padx=12)
             track.pack_propagate(False)
             col = GOOD if t["percent"] >= 70 else (ACCENT if t["percent"] >= 40 else BAD)
-            fillf = tk.Frame(track, bg=col, height=18)
-            fillf.place(relwidth=max(t["percent"], 1) / 100.0, relheight=1)
+            tk.Frame(track, bg=col, height=18).place(
+                relwidth=max(t["percent"], 1) / 100.0, relheight=1)
             tk.Label(rowf, text="%d/%d  (%.0f%%)" % (t["correct"], t["total"], t["percent"]),
                      font=self.f_small, bg=BG, fg=MUTED).pack(side="left", padx=8)
 
@@ -698,6 +867,58 @@ class TestApp:
                   padx=40, pady=12, cursor="hand2", activebackground=SEL,
                   activeforeground=FG, command=self._exit).pack(pady=(20, 6))
 
+    # --- админ: сброс попыток по скрытой комбинации --------------------------
+
+    def _admin_reset_prompt(self, _event=None):
+        # Доступно только вне активного теста (стартовый экран / экран блокировки).
+        if self.started and not self.finished:
+            return
+        overlay = tk.Frame(self.root, bg="#05070f")
+        overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
+        overlay.lift()
+        card = tk.Frame(overlay, bg=CARD)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+
+        tk.Label(card, text="Администрирование", font=self.f_h, bg=CARD, fg=FG).pack(
+            padx=50, pady=(30, 6))
+        tk.Label(card, text="Сброс счётчика попыток на этом ПК.\nВведите пароль администратора:",
+                 font=self.f_small, bg=CARD, fg=MUTED, justify="center").pack(padx=50)
+        pv = tk.StringVar()
+        ent = tk.Entry(card, textvariable=pv, show="•", font=self.f_opt, width=26,
+                       bg="#12162a", fg=FG, insertbackground=FG, relief="flat")
+        ent.pack(pady=12, ipady=6, ipadx=6)
+        ent.focus_set()
+        msg = tk.Label(card, text="", font=self.f_small, bg=CARD, fg=BAD)
+        msg.pack()
+
+        def do_reset():
+            if self._check_admin_password(pv.get()):
+                self.guard.reset()
+                overlay.destroy()
+                self.started = False
+                self.finished = False
+                self.show_welcome()
+            else:
+                msg.config(text="Неверный пароль.")
+                pv.set("")
+
+        br = tk.Frame(card, bg=CARD)
+        br.pack(pady=(8, 26))
+        tk.Button(br, text="Отмена", font=self.f_opt, bg="#33384f", fg=FG, relief="flat",
+                  padx=22, pady=8, cursor="hand2", command=overlay.destroy).pack(
+            side="left", padx=8)
+        tk.Button(br, text="Сбросить попытки", font=self.f_opt, bg=ACCENT, fg="white",
+                  relief="flat", padx=22, pady=8, cursor="hand2",
+                  command=do_reset).pack(side="left", padx=8)
+        ent.bind("<Return>", lambda e: do_reset())
+
+    def _check_admin_password(self, pw):
+        if self.admin_hash:
+            return cu.verify_password(pw, self.admin_hash)
+        return pw == DEV_ADMIN_PASSWORD  # запуск из исходников
+
+    # --- служебное ----------------------------------------------------------
+
     @staticmethod
     def _fmt_dur(sec):
         m, s = divmod(int(sec), 60)
@@ -705,7 +926,7 @@ class TestApp:
 
     def _exit(self):
         try:
-            self.guard.release()
+            self.kb.release()
         except Exception:
             pass
         self.root.destroy()
@@ -713,7 +934,7 @@ class TestApp:
 
 def main():
     try:
-        data, source = load_questions()
+        data, source, admin_hash = load_questions()
     except Exception as e:
         root = tk.Tk()
         root.withdraw()
@@ -722,7 +943,7 @@ def main():
         root.destroy()
         return
     root = tk.Tk()
-    TestApp(root, data, source)
+    TestApp(root, data, source, admin_hash)
     root.mainloop()
 
 
